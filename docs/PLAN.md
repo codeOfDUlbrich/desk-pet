@@ -79,4 +79,10 @@ To check on the hardware: is there a knob press switch, can the backlight dim (P
   subscribes to `performWindowSync` output, `PetCareController.$states` and `ImagePetStore.$packs`. Off by default.
 - **P2** sprite export on the Mac + cache on the device + thumbnails.
 - **P3** device actions → `@MainActor` setters (`selectedPetID`, settings, `petTap`), pairing code.
+  **Host authentication (required before real use; flagged by security review of d52590c):** today any LAN peer can
+  advertise `_agentpet._tcp` and become the device's host over plain `ws://`. It can't read secrets from the device,
+  but it can send it fake state and receive its commands. Fix: during pairing, store a shared token in NVS on both
+  sides. On connect the device sends a nonce and the host must answer with `HMAC(token, nonce)` before the device
+  applies any message. Once a host is paired, only it is accepted (mDNS is only used to find its current IP).
+  Optionally wss:// with a pinned cert.
 - **P4** approve/deny with the knob, split-mode project pets, OTA, upstream issue + PR.
