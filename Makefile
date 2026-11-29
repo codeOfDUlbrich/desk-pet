@@ -26,10 +26,11 @@ S3      = p=$${PORT:-$$($(ROOT)/scripts/port.sh)} || exit 1
 E32     = p=$${PORT:-$$($(ROOT)/scripts/port.sh esp32)} || exit 1
 CHECK_APP = case " $(APPS) " in *" $(APP) "*) ;; *) echo "unknown APP=$(APP): one of $(APPS)"; exit 2;; esac
 
-export PORT
+export PORT SSID HOST
 
 .PHONY: help doctor image build build-all rebuild flash dev monitor port off on reset size idf menuconfig \
-        clean clean-all backup backup-esp32 restore restore-esp32 erase-nvs erase-storage
+        clean clean-all backup backup-esp32 restore restore-esp32 erase-nvs erase-storage wifi host net \
+        server client venv
 
 help: ## list targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z0-9-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -96,6 +97,36 @@ monitor: ## show the S3 console for SECS seconds, without resetting it
 
 dev: flash ## build, flash, then watch the console (SECS)
 	@sleep 1; $(MAKE) --no-print-directory monitor
+
+# ---- network provisioning (over USB, stored in the S3's NVS; nothing goes into the repo) ----
+
+# PASS reaches the recipe through the environment, so quotes in it survive; only this target exports it.
+wifi: export PASS := $(PASS)
+wifi: ## save WiFi credentials on the S3: make wifi SSID=<name> PASS=<password> (PASS empty = open)
+	@[ -n "$$SSID" ] || { echo "usage: make wifi SSID=<name> PASS=<password>"; exit 2; }
+	@$(S3); python3 $(ROOT)/scripts/console.py $$p wifi "$$SSID" "$$PASS"
+
+host: ## fixed agentpet host, tried before mDNS: make host HOST=<ip>[:port] (HOST=clear removes it)
+	@[ -n "$$HOST" ] || { echo "usage: make host HOST=<ip>[:port] | HOST=clear"; exit 2; }
+	@$(S3); python3 $(ROOT)/scripts/console.py $$p host "$$HOST"
+
+net: ## print the S3's network status (WiFi, IP, host, connection)
+	@$(S3); python3 $(ROOT)/scripts/console.py $$p net
+
+# ---- fake agentpet host (tools/) ----
+
+VENV := $(ROOT)/tools/.venv
+
+venv: ## create tools/.venv with the fake server's dependencies
+	python3 -m venv $(VENV) && $(VENV)/bin/pip install -q -r $(ROOT)/tools/requirements.txt
+
+server: ## run the fake agentpet host (WebSocket + mDNS) for the device; ARGS=--port N etc.
+	@test -x $(VENV)/bin/python || $(MAKE) --no-print-directory venv
+	$(VENV)/bin/python -u $(ROOT)/tools/fake_server.py $(ARGS)
+
+client: ## test the fake server with a scripted client (run make server first)
+	@test -x $(VENV)/bin/python || $(MAKE) --no-print-directory venv
+	$(VENV)/bin/python $(ROOT)/tools/fake_client.py $(ARGS)
 
 off: ## park the S3 in its ROM bootloader: app stopped, screen dark (make on to wake)
 	@$(S3); esptool --chip esp32s3 -p $$p --before default-reset --after no-reset chip-id | tail -1

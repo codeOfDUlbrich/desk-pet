@@ -61,8 +61,13 @@ Goal: run all the hardware and rendering on the device with a fake server. No ag
      (tap toggles; number settings such as FPS get on-screen − / + buttons, since the knob is taken).
 6. **Network:** WiFi STA (credentials in NVS; for the spike, set them in `menuconfig`/Kconfig), mDNS lookup of
    `_agentpet._tcp` (with a fixed-IP fallback), WebSocket client with reconnect and backoff.
+   *Done differently:* credentials are never in Kconfig/sdkconfig; they are set over the USB console
+   (`wifi <ssid> <pass>`, `host <ip>[:port]`, `net`; `make wifi` / `make host` / `make net`) and kept in NVS.
+   Path `/device`, backoff 1 s → 30 s. A saved fixed host is tried before mDNS (mDNS when it is unset or fails). `assetHash` and `achievements` are received but not stored yet (P2).
 7. **Fake server** (`tools/fake_server.py`, `websockets`): sends `state`/`care`/`pets`, cycles moods, sends
    test sprites converted from a local PNG sheet, and logs the commands it receives.
+   *Done without sprites* (binary `asset.*` frames are P2; the device ignores binary frames). Also advertises
+   over zeroconf and has `tools/fake_client.py` as a scripted check.
 8. **Done when:** the pet animates in the mood it is told; the knob moves between the three pages and touch-drag scrolls inside them; choosing a pet
    sends `select_pet`; on reconnect the device shows the current state again within ~2 s.
 

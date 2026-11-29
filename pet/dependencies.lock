@@ -23,6 +23,26 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 3.0.0
+  espressif/esp_websocket_client:
+    component_hash: dc00233af846f3a744ada283a300e0d586040aadc3ee67361645ecdce4523672
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.8.0
+  espressif/mdns:
+    component_hash: 2fa43caa78cc170842255bc7bf71f306bc815cae12e9496bfb12372423019ac7
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.15.1
   idf:
     source:
       type: idf
@@ -39,8 +59,10 @@ dependencies:
     version: 1.23.3
 direct_dependencies:
 - espressif/esp_lcd_sh8601
+- espressif/esp_websocket_client
+- espressif/mdns
 - idf
 - joltwallet/littlefs
-manifest_hash: dbb0482ffbc41936acab88d4dc070aa005295ac67eebefab878935d0659dc0bd
+manifest_hash: d2a11b201679214c50f2f79adff0710a8df88f86eb5f66ede8f086fa92a804f3
 target: esp32s3
 version: 2.0.0

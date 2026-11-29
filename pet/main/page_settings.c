@@ -1,5 +1,6 @@
 // Settings / All pets page: a list of pets (tap = select), then the settings (tap toggles; the
-// animation FPS has on-screen - / + buttons). The whole list scrolls by drag.
+// animation FPS has on-screen - / + buttons), then the network status. The whole list scrolls by drag.
+// Choices apply locally at once and go to the host when connected; the host's next state wins.
 #include <stdio.h>
 #include <string.h>
 #include "knob_hw.h"
@@ -13,6 +14,7 @@
 #define HEAD_H 30
 #define SECTION_GAP 14
 #define FPS_H 84
+#define NET_H 104
 #define FPS_MIN 1
 #define FPS_MAX 30
 #define TOP (UI_CONTENT_TOP + 16)  // screen y of content y 0 when not scrolled
@@ -37,9 +39,13 @@ static int fps_y(int npets)
 {
     return toggle_y(npets, NTOGGLES);
 }
+static int net_y(int npets)
+{
+    return fps_y(npets) + FPS_H + SECTION_GAP;
+}
 static int content_height(int npets)
 {
-    return fps_y(npets) + FPS_H;
+    return net_y(npets) + HEAD_H + NET_H;
 }
 
 static bool toggle_value(const pet_model_t *m, int i)
@@ -59,11 +65,18 @@ static void enter(void)
 
 static void select_pet(int i)
 {
+    char id[PET_ID_LEN];
     pet_model_t *w = pet_model_lock();
-    strlcpy(w->selected_id, w->pets[i].id, sizeof(w->selected_id));
-    strlcpy(w->pet_id, w->pets[i].id, sizeof(w->pet_id));  // local echo until the host confirms
-    printf("select_pet %s\n", w->pets[i].id);              // stand-in for the network command
+    if (i >= w->pet_count) {  // the host replaced the list since this frame's snapshot
+        pet_model_unlock();
+        return;
+    }
+    strlcpy(id, w->pets[i].id, sizeof(id));
+    strlcpy(w->selected_id, id, sizeof(w->selected_id));
+    strlcpy(w->pet_id, id, sizeof(w->pet_id));  // local echo until the host confirms
     pet_model_unlock();
+    printf("select_pet %s\n", id);
+    net_send_select_pet(id);
     s_flash = i;
     s_flash_t = 0.3f;
     knob_haptic(HAPTIC_CLICK);
@@ -78,9 +91,10 @@ static void flip_toggle(int i)
     case SET_CHAT: v = w->settings.show_chat = !w->settings.show_chat; break;
     default: w->settings.sound_muted = !w->settings.sound_muted; v = w->settings.sound_muted; break;
     }
+    pet_model_unlock();
     static const char *const KEYS[NTOGGLES] = {"animationsEnabled", "showChat", "soundMuted"};
     printf("set_setting %s %s\n", KEYS[i], v ? "true" : "false");
-    pet_model_unlock();
+    net_send_setting_bool(KEYS[i], v);
     knob_haptic(HAPTIC_CLICK);
 }
 
@@ -89,11 +103,12 @@ static void step_fps(int d)
     pet_model_t *w = pet_model_lock();
     int v = w->settings.animation_fps + d;
     bool at_end = v < FPS_MIN || v > FPS_MAX;
-    if (!at_end) {
-        w->settings.animation_fps = v;
-        printf("set_setting animationFPS %d\n", v);
-    }
+    if (!at_end) w->settings.animation_fps = v;
     pet_model_unlock();
+    if (!at_end) {
+        printf("set_setting animationFPS %d\n", v);
+        net_send_setting_int("animationFPS", v);
+    }
     knob_haptic(at_end ? HAPTIC_STRONG_BUZZ : HAPTIC_TICK);
 }
 
@@ -177,6 +192,29 @@ static void draw(gfx_t *g)
     gfx_rect(g, UI_CX + 60, by - 8, 4, 16, C_TEXT);
     snprintf(b, sizeof(b), "%d", m->settings.animation_fps);
     gfx_text_center(g, b, UI_CX, by - GFX_FONT_H, 2, C_TEXT);
+
+    // Network status (read-only; WiFi and host are set over USB: make wifi / make host).
+    net_status_t net;
+    net_get_status(&net);
+    y = y0 + net_y(n);
+    gfx_text_center(g, "NETWORK", UI_CX, y + 6, 1, C_DIM);
+    y += HEAD_H;
+    gfx_round_rect(g, ROW_X, y + 3, ROW_W, NET_H - 6, 14, C_CARD);
+    static const char *const STATE[] = {"No WiFi", "No host", "Connected"};
+    gfx_circle(g, ROW_X + 22, y + 22, 6, ui_net_color(net.state));
+    gfx_text(g, STATE[net.state], ROW_X + 36, y + 14, 1, C_TEXT);
+    char line[40];
+    if (!net.ssid[0]) {
+        gfx_text(g, "Set over USB:", ROW_X + 16, y + 38, 1, C_DIM);
+        gfx_text(g, "make wifi SSID=..", ROW_X + 16, y + 58, 1, C_DIM);
+        return;
+    }
+    snprintf(line, sizeof(line), "%.20s", net.ssid);
+    gfx_text(g, line, ROW_X + 16, y + 38, 1, C_DIM);
+    snprintf(line, sizeof(line), "IP %.20s", net.ip[0] ? net.ip : "-");
+    gfx_text(g, line, ROW_X + 16, y + 58, 1, C_DIM);
+    snprintf(line, sizeof(line), "%.24s", net.host[0] ? net.host : "no host found");
+    gfx_text(g, line, ROW_X + 16, y + 78, 1, C_DIM);
 }
 
 const page_t page_settings = {.name = "settings", .enter = enter, .update = update, .draw = draw};

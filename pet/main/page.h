@@ -1,6 +1,7 @@
 // A screen of the UI. The pager owns which page is shown and slides between them.
 #pragma once
 #include "input.h"
+#include "net.h"
 #include "pet_gfx.h"
 
 // Shared layout for the round panel: content stays this far inside the edge.
@@ -36,4 +37,10 @@ static inline bool ui_in_circle(int x, int y, int inset)
 {
     int dx = x - UI_CX, dy = y - UI_CY, r = GFX_W / 2 - inset;
     return dx * dx + dy * dy <= r * r;
+}
+
+// Connection colour: grey = no WiFi, amber = WiFi but no host, green = connected.
+static inline uint16_t ui_net_color(net_state_t st)
+{
+    return st == NET_CONNECTED ? C_GOOD : st == NET_NO_HOST ? C_WARN : C_DIM;
 }

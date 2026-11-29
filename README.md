@@ -4,8 +4,8 @@ The [agentpet](https://github.com/ntd4996/agentpet) pet on the **Waveshare ESP32
 a round 360×360 touchscreen on a rotary knob. Three pages: **Settings / All pets** ← **Pet** (default) →
 **Stats**. See [docs/PLAN.md](docs/PLAN.md) for the plan and the protocol.
 
-Status: P0 steps 1–5 (hardware, rendering, input and pages with demo data). No network yet; the
-pet is a procedurally drawn placeholder.
+Status: P0 steps 1–7: hardware, rendering, input, pages, WiFi + mDNS + WebSocket link to the host, and a
+fake host (`tools/fake_server.py`). The pet is still a procedurally drawn placeholder; sprites come in P2.
 
 ## Controls
 
@@ -13,7 +13,7 @@ pet is a procedurally drawn placeholder.
 |-------|--------|
 | Knob | one step = one page; stops at the ends (strong buzz), tick on each change, ~150 ms slide |
 | Drag | scrolls the list on Stats and Settings, with momentum |
-| Tap  | Pet: cycle the demo mood (P0 only). Settings: select a pet (logs `select_pet <id>`), toggle a setting, FPS − / + |
+| Tap  | Pet: sends `pet_tap` when connected (offline: cycles the demo mood). Settings: select a pet, toggle a setting, FPS − / + (sent to the host when connected) |
 | Long press (~600 ms) | Pet: details card |
 
 ### Reversing the navigation
@@ -32,8 +32,10 @@ Change that one line and rebuild; pages handle both `page_delta` and `scroll_ste
 ```
 components/knob_hw    display, strip renderer, knob, touch (CST816 over I2C + INT taps), haptics
 components/pet_gfx    360x360 RGB565 framebuffer in PSRAM, shapes, rings, blit, 8x16 font (Spleen)
-pet/                  the app: input, pager, pages, model, LittleFS mount, partitions.csv
-scripts/              Docker build, flashing, backup, console
+pet/                  the app: input, pager, pages, model, network (net/proto/console), LittleFS, partitions.csv
+scripts/              Docker build, flashing, backup, console, console.py (one command to the device)
+tools/fake_server.py  fake agentpet host: WebSocket on :47629/device + mDNS _agentpet._tcp
+tools/fake_client.py  scripted device stand-in that checks the server
 tools/bdf2c.py        regenerates components/pet_gfx/font8x16.c from a BDF font
 ```
 
@@ -71,6 +73,47 @@ make restore CONFIRM=yes         # Waveshare's factory firmware back on the S3
 
 Flashing this app replaces desk-arcade's partition table; `make dev` in desk-arcade puts the
 arcade back (its NVS scores survive, NVS stays at 0x9000).
+
+## Network
+
+The device joins WiFi and opens `ws://<host>:<port>/device` (default port 47629). The host is the
+fixed one saved with `make host` if there is one; otherwise, or when the fixed host fails, the first
+mDNS result for `_agentpet._tcp` (while failing, the two take turns). It reconnects with backoff
+(1 s doubling to 30 s; reset by a new WiFi/host setting or rejoining WiFi). The UI runs on core 1,
+networking on core 0.
+
+**WiFi credentials are kept only in the device's NVS** — never in the repo or in sdkconfig. Set them
+over USB (the S3 side of the plug). On macOS, opening the port can restart the S3; `scripts/console.py`
+then waits for `PET ready` and sends the command again:
+
+```sh
+make wifi SSID="My Network" PASS='secret'   # saved to NVS, reconnects at once (PASS= for an open network)
+make host HOST=192.168.1.20                 # optional fixed host (or HOST=192.168.1.20:47629), tried before mDNS
+make host HOST=clear                        # mDNS only
+make net                                    # status: WiFi, IP, host, connection
+```
+
+The same commands work typed into any serial console: `wifi <ssid> [pass]`, `host <ip>[:port]`,
+`host clear`, `net` (quote words with spaces). SSIDs up to 32 bytes (UTF-8 is fine), passwords 8–64
+characters. A `$` in the password must be written `$$` for make,
+or call `python3 scripts/console.py <port> wifi <ssid> <pass>` directly. Mind your shell history.
+
+On screen: a dot on the Pet page ring and the NETWORK card at the end of the Settings list
+(grey = no WiFi, amber = WiFi but no host, green = connected), with SSID, IP and host. The console
+FPS line ends in `net=no-wifi|no-host|connected`.
+
+### Fake host
+
+```sh
+make venv             # once: tools/.venv with websockets + zeroconf (gitignored)
+make server           # serve + advertise; keys: 0-6 force a mood, l = level-up, q = quit
+make client           # in a second terminal: scripted check of the server (or ARGS=--browse via mDNS)
+```
+
+The server sends pets / settings / care / state on `hello`, cycles moods every 8 s
+(`ARGS="--mood-secs 4"`), drifts the care numbers with an occasional level-up, answers `select_pet`,
+`set_setting` and `pet_tap`, and logs everything it receives. macOS may ask once to allow incoming
+connections for Python.
 
 ## Licences
 

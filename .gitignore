@@ -17,3 +17,6 @@ __pycache__/
 
 # Claude Code / oh-my-claudecode local state
 .omc/
+
+# Python venv for tools/fake_server.py
+tools/.venv/

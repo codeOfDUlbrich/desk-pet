@@ -41,6 +41,7 @@ static void load_demo(pet_model_t *m)
     add_agent(m, "claude", AGENT_WORKING, "desk-pet");
     add_agent(m, "claude", AGENT_WAITING, "agentpet");
     add_agent(m, "codex", AGENT_IDLE, "website");
+    m->active_count = m->agent_count;
 
     m->care.level = 7;
     m->care.xp = 640;

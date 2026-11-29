@@ -1,5 +1,6 @@
 // Stats page: XP ring around the edge; level and stage, then cards for hunger, streak, tokens
 // today and a 14-day chart, scrolled vertically by drag (or by knob in NAV_TOUCH_PAGES).
+#include <stdint.h>
 #include <stdio.h>
 #include "page.h"
 #include "pet_model.h"
@@ -52,7 +53,7 @@ static void draw_chart(gfx_t *g, int y, const pet_model_t *m)
         if (m->care.days[i] > max) max = m->care.days[i];
     const int bx = CARD_X + 16, bw = (CARD_W - 32) / PET_DAYS, base = y + CHART_H - 14, hmax = CHART_H - 46;
     for (int i = 0; i < PET_DAYS; i++) {
-        int h = m->care.days[i] * hmax / max;
+        int h = (int)((int64_t)m->care.days[i] * hmax / max);  // days can be millions of tokens
         if (h < 2) h = 2;
         gfx_rect(g, bx + i * bw + 1, base - h, bw - 3, h, i == PET_DAYS - 1 ? C_ACCENT : C_CARD_HI);
     }

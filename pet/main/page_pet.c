@@ -36,11 +36,16 @@ static void update(float dt, const input_t *in)
     if (m->settings.animations_enabled) s_t += dt;
     if (s_details > 0) s_details -= dt;
     if (in->tap) {
-        // DEMO (P0 only): tap cycles the mood until the host drives it. Remove with the network layer.
-        pet_model_t *w = pet_model_lock();
-        w->mood = (w->mood + 1) % MOOD_COUNT;
-        printf("DEMO mood=%s\n", pet_mood_name(w->mood));
-        pet_model_unlock();
+        if (net_connected()) {
+            printf("pet_tap\n");
+            net_send_pet_tap();  // the host decides the reaction
+        } else {
+            // DEMO while offline: tap cycles the mood.
+            pet_model_t *w = pet_model_lock();
+            pet_mood_t mood = w->mood = (w->mood + 1) % MOOD_COUNT;
+            pet_model_unlock();
+            printf("DEMO mood=%s\n", pet_mood_name(mood));
+        }
         knob_haptic(HAPTIC_CLICK);
     }
     if (in->long_press) {
@@ -261,10 +266,13 @@ static void draw(gfx_t *g)
     draw_agents(g, m, t);
     if (s_details > 0) {
         draw_details(g, m);
-        return;
+    } else {
+        draw_pet(g, m->mood, t);
+        if (m->settings.show_chat && m->chat_line[0]) draw_chat(g, m->chat_line, bg);
     }
-    draw_pet(g, m->mood, t);
-    if (m->settings.show_chat && m->chat_line[0]) draw_chat(g, m->chat_line, bg);
+    net_status_t net;
+    net_get_status(&net);
+    gfx_circle(g, UI_CX + 117, UI_CY + 117, 5, ui_net_color(net.state));  // connection dot on the ring, 4:30
 }
 
 const page_t page_pet = {.name = "pet", .enter = enter, .update = update, .draw = draw};

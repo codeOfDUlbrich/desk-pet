@@ -43,6 +43,7 @@ typedef struct {
     char pet_id[PET_ID_LEN];
     pet_mood_t mood;
     char chat_line[96];
+    int active_count;  // agents the host counts as active (may exceed the agents listed)
     int agent_count;
     pet_agent_t agents[PET_MAX_AGENTS];
     // care

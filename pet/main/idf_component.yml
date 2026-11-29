@@ -2,3 +2,6 @@ dependencies:
   idf: ">=5.4"
   # LittleFS for the storage partition (sprite cache, later phases).
   joltwallet/littlefs: "^1.14.0"
+  # Finding the agentpet host (_agentpet._tcp) and talking to it.
+  espressif/mdns: "^1.4.0"
+  espressif/esp_websocket_client: "^1.2.0"
