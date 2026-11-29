@@ -1,0 +1,4 @@
+dependencies:
+  idf: ">=5.4"
+  # Same QSPI panel driver Waveshare's demo uses on this board, fed with their ST77916 init table.
+  espressif/esp_lcd_sh8601: "3.0.0"

@@ -1,0 +1,4 @@
+dependencies:
+  idf: ">=5.4"
+  # LittleFS for the storage partition (sprite cache, later phases).
+  joltwallet/littlefs: "^1.14.0"

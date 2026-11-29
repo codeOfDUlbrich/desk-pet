@@ -1,0 +1,9 @@
+# desk-pet partition table for the 16 MB flash of the ESP32-S3R8.
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x6000
+otadata,  data, ota,      0xf000,   0x2000
+phy_init, data, phy,      0x11000,  0x1000
+ota_0,    app,  ota_0,    0x20000,  0x200000
+ota_1,    app,  ota_1,    0x220000, 0x200000
+# Sprite cache (LittleFS, mounted at /storage). Offset and size are also in the Makefile (erase-storage).
+storage,  data, littlefs, 0x420000, 0xA00000

@@ -1,0 +1,19 @@
+# ESP-IDF build output and fetched components
+build/
+managed_components/
+# generated from sdkconfig.defaults on every build
+sdkconfig
+sdkconfig.old
+
+# Factory flash dumps of the device: Waveshare's firmware, unit-specific, never committed.
+# No trailing slash: it may be a symlink to desk-arcade's backups (see README).
+backups
+
+# Console captures from test runs
+*.log
+
+.DS_Store
+__pycache__/
+
+# Claude Code / oh-my-claudecode local state
+.omc/
