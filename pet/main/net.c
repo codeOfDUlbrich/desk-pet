@@ -18,6 +18,7 @@
 #include "lwip/inet.h"
 #include "mdns.h"
 #include "nvs.h"
+#include "assets.h"
 #include "proto.h"
 
 #define WS_PATH "/device"
@@ -51,8 +52,10 @@ static struct {
 static QueueHandle_t s_txq;  // char[TX_LEN] JSON messages from the UI
 static char s_device_id[13];
 
-// Text frame reassembly (the client delivers one frame in buffer-sized chunks).
+// Frame reassembly (the client delivers one frame in buffer-sized chunks): text frames into a
+// malloc'd buffer, binary asset frames (<= 8 KiB) into a static one.
 static char *s_rx;
+static asset_rx_t s_bin;
 static volatile bool s_reconfiguring;  // net_set_wifi is swapping credentials: no auto-reconnect
 
 const char *net_state_name(net_state_t s)
@@ -177,12 +180,19 @@ static void on_ws(void *arg, esp_event_base_t base, int32_t id, void *data)
         xEventGroupSetBits(s_ev, EV_WS_DOWN);
         break;
     case WEBSOCKET_EVENT_DATA:
-        // op 1 = text, 2 = binary (asset.* chunks, P2: ignored), 0 = continuation, >= 8 = control.
+        // op 1 = text, 2 = binary (asset chunks), 0 = continuation, >= 8 = control.
         // Chunks of one frame repeat its op_code and FIN. Fragmented messages (FIN 0, or continuation
         // frames) are not part of protocol v1: dropped.
-        if (d->op_code != 0x1 && d->op_code != 0x0) break;
+        if (d->op_code != 0x1 && d->op_code != 0x2 && d->op_code != 0x0) break;
         if (d->op_code == 0x0 || !d->fin) {
             if (d->payload_offset == 0) ESP_LOGW(TAG, "fragmented message dropped (op %d)", d->op_code);
+            break;
+        }
+        if (d->op_code == 0x2) {
+            if (asset_rx_feed(&s_bin, d->data_ptr, d->data_len, d->payload_offset, d->payload_len))
+                assets_on_binary(s_bin.buf, s_bin.len);  // copies it to the storage task
+            else if (d->payload_offset == 0 && !s_bin.ok)
+                ESP_LOGW(TAG, "binary frame of %d bytes dropped", d->payload_len);
             break;
         }
         if (d->payload_len <= 0 || d->payload_len > RX_MAX) {
@@ -269,6 +279,11 @@ static bool discover(bool prefer_fixed, char *ip, size_t n, int *port, bool *via
     return found;
 }
 
+static bool ws_send_text(const char *json, void *ctx)
+{
+    return esp_websocket_client_send_text(ctx, json, strlen(json), pdMS_TO_TICKS(1000)) >= 0;
+}
+
 // Sleep for the backoff (cut short by a config change), then double it.
 static void backoff_wait(int *ms)
 {
@@ -308,7 +323,7 @@ static void net_task(void *arg)
         const esp_websocket_client_config_t wc = {
             .uri = uri,
             .disable_auto_reconnect = true,  // backoff and rediscovery happen here
-            .buffer_size = 2048,
+            .buffer_size = 4096,
             .task_stack = 6144,
             .task_core_id_set = true,
             .task_core_id = 0,  // keep core 1 for the UI
@@ -341,6 +356,7 @@ static void net_task(void *arg)
                 if ((b & (EV_WS_DOWN | EV_RECONFIG)) || !(b & EV_GOT_IP)) break;
                 if (xQueueReceive(s_txq, msg, pdMS_TO_TICKS(100)) == pdTRUE)
                     esp_websocket_client_send_text(ws, msg, strlen(msg), pdMS_TO_TICKS(1000));
+                assets_poll(ws_send_text, ws);  // request_asset for missing sprites
             }
             ESP_LOGW(TAG, "disconnected");
         } else {
@@ -350,6 +366,8 @@ static void net_task(void *arg)
         esp_websocket_client_destroy(ws);
         free(s_rx);
         s_rx = NULL;
+        s_bin.ok = false;
+        assets_on_disconnect();  // partial transfers are dropped; asked for again after reconnecting
         xSemaphoreTake(s_lock, portMAX_DELAY);
         if (s_status.state == NET_CONNECTED) s_status.state = NET_NO_HOST;
         xSemaphoreGive(s_lock);
@@ -384,6 +402,9 @@ void net_init(void)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(wifi_apply_config());
     ESP_ERROR_CHECK(esp_wifi_start());
+    // No modem sleep: with it the AP holds our packets until the next DTIM beacon, which throttled
+    // asset transfers to about one TCP segment per beacon (~0.35-1.5 KB/s). The knob runs on USB power.
+    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
     ESP_ERROR_CHECK(mdns_init());
     mdns_hostname_set("desk-pet");
 

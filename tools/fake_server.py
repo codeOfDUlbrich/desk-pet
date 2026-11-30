@@ -2,10 +2,15 @@
 """Fake agentpet host for desk-pet: protocol v1 (docs/PLAN.md) over WebSocket, advertised by mDNS.
 
    tools/.venv/bin/python tools/fake_server.py [--port 47629] [--mood-secs 8] [--no-mdns]
+                                               [--asset-delay MS] [--dump-assets DIR]
 
 Serves ws://<lan-ip>:<port>/device and advertises _agentpet._tcp.local. On `hello` it sends pets,
 settings, care and state, then cycles moods, drifts the care numbers (with an occasional level-up),
-answers select_pet / set_setting / pet_tap, and logs every message it receives.
+answers select_pet / set_setting / pet_tap / request_asset, and logs every message it receives.
+Each fake pet has a procedurally drawn sprite pack and thumbnail (tools/fake_assets.py), sent as
+binary "AP" chunks of <= 8 KiB on request_asset (P2 asset spec in docs/PLAN.md), one transfer at a
+time per device. --asset-delay slows the chunks down to watch the progress ring; --dump-assets writes
+every <hash>.apk / <hash>.apt to DIR and exits.
 Keys while running (in a terminal): 0-6 force a mood, l = level-up, q = quit.
 """
 import argparse
@@ -22,6 +27,8 @@ import tty
 from websockets.asyncio.server import serve
 from zeroconf import ServiceInfo
 from zeroconf.asyncio import AsyncZeroconf
+
+import fake_assets
 
 MOODS = ["idle", "working", "waiting", "done", "celebrate", "sleepy", "levelup"]
 CYCLE = ["idle", "working", "waiting", "done", "celebrate", "working", "sleepy"]
@@ -65,12 +72,12 @@ def lan_ip():
 class Host:
     """Shared state of the fake host; every connected device sees the same pet."""
 
-    def __init__(self, mood_secs):
+    def __init__(self, mood_secs, asset_delay=0.0):
         self.mood_secs = mood_secs
+        self.asset_delay = asset_delay
         self.clients = set()
-        self.pets = [{"id": i, "name": n, "assetHash": ""} for i, n in
-                     [("blob", "Blob"), ("fox", "Fox"), ("cat", "Cat"), ("owl", "Owl"), ("frog", "Frog")]]
-        self.selected = "fox"
+        self.pets, self.assets = make_pets(["Blob", "Fox", "Cat", "Owl", "Frog"])
+        self.selected = self.pets[1]["id"]
         self.settings = {"animationsEnabled": True, "animationFPS": 12, "showChat": True, "soundMuted": False}
         self.care = {"level": 5, "xp": 820, "xpNext": 1000, "stage": "Baby", "hunger": 40, "streak": 9,
                      "tokensToday": 52000, "days": [random.randint(0, 200) * 1000 for _ in range(13)] + [52000],
@@ -178,6 +185,30 @@ class Host:
         else:
             log(f"   unknown type {t!r}")
 
+    def asset_for(self, msg):
+        """(kind, blob) for a valid request_asset, else None (unknown id, stale hash, bad kind)."""
+        kind = {"pack": fake_assets.KIND_PACK, "thumb": fake_assets.KIND_THUMB}.get(msg.get("kind"))
+        pet = next((p for p in self.pets if p["id"] == msg.get("id")), None)
+        if kind is None or pet is None:
+            return None
+        want = pet["assetHash"] if kind == fake_assets.KIND_PACK else pet["thumbHash"]
+        if msg.get("hash") != want:
+            return None
+        return kind, self.assets[want]
+
+    async def asset_sender(self, ws, queue):
+        """One transfer at a time per device, chunks in order; other messages interleave between chunks."""
+        while True:
+            kind, blob, h, pet_id = await queue.get()
+            t0, n = time.monotonic(), 0
+            for frame in fake_assets.chunk_frames(kind, blob, h, pet_id):
+                await ws.send(frame)
+                n += 1
+                await asyncio.sleep(self.asset_delay)
+            queue.pending.discard((kind, h))
+            log(f"-> {'pack' if kind == 1 else 'thumb'} {h} sent: {len(blob)} bytes in {n} chunks, "
+                f"{time.monotonic() - t0:.2f} s")
+
     async def connection(self, ws):
         peer = ws.remote_address[0] if ws.remote_address else "?"
         if ws.request.path != "/device":
@@ -186,6 +217,9 @@ class Host:
             return
         log(f"{peer} connected")
         self.clients.add(ws)
+        queue = asyncio.Queue()
+        queue.pending = set()  # (kind, hash) queued or being sent: duplicate requests are dropped
+        sender = asyncio.create_task(self.asset_sender(ws, queue))
         try:
             async for raw in ws:
                 if isinstance(raw, bytes):
@@ -197,13 +231,35 @@ class Host:
                 except ValueError:
                     log("   not JSON")
                     continue
-                if isinstance(msg, dict):
+                if isinstance(msg, dict) and msg.get("type") == "request_asset":
+                    found = self.asset_for(msg)
+                    if found is None:
+                        log("   ignored: unknown id, stale hash or bad kind")
+                    elif (found[0], msg["hash"]) not in queue.pending:
+                        queue.pending.add((found[0], msg["hash"]))
+                        queue.put_nowait((found[0], found[1], msg["hash"], msg["id"]))
+                elif isinstance(msg, dict):
                     await self.handle(ws, msg)
         except Exception as e:  # connection reset etc.
             log(f"{peer} error: {e}")
         finally:
+            sender.cancel()
             self.clients.discard(ws)
             log(f"{peer} disconnected")
+
+
+def make_pets(names):
+    """Pets with device ids ("p" + 16 hex), asset and thumbnail hashes, and {hash: blob}."""
+    t0 = time.monotonic()
+    pets, assets = [], {}
+    for i, name in enumerate(names):
+        pack, thumb = fake_assets.make_pet_assets(i)
+        ph, th = fake_assets.hexhash(pack), fake_assets.hexhash(thumb)
+        assets[ph], assets[th] = pack, thumb
+        pets.append({"id": fake_assets.device_id(name.lower()), "name": name, "assetHash": ph, "thumbHash": th})
+    log(f"generated {len(pets)} sprite packs ({sum(len(a) for a in assets.values()) // 1024} KiB) "
+        f"in {time.monotonic() - t0:.1f} s")
+    return pets, assets
 
 
 async def keyboard(host):
@@ -237,9 +293,19 @@ async def main():
     ap.add_argument("--port", type=int, default=47629)
     ap.add_argument("--mood-secs", type=float, default=8.0, help="seconds per mood in the cycle")
     ap.add_argument("--no-mdns", action="store_true", help="do not advertise _agentpet._tcp")
+    ap.add_argument("--asset-delay", type=float, default=0.0, help="milliseconds between asset chunks")
+    ap.add_argument("--dump-assets", metavar="DIR", help="write <hash>.apk / <hash>.apt to DIR and exit")
     args = ap.parse_args()
 
-    host = Host(args.mood_secs)
+    host = Host(args.mood_secs, args.asset_delay / 1000)
+    if args.dump_assets:
+        os.makedirs(args.dump_assets, exist_ok=True)
+        for p in host.pets:
+            for h, ext in ((p["assetHash"], "apk"), (p["thumbHash"], "apt")):
+                with open(os.path.join(args.dump_assets, f"{h}.{ext}"), "wb") as f:
+                    f.write(host.assets[h])
+            log(f"{p['name']}: id {p['id']} pack {p['assetHash']} thumb {p['thumbHash']}")
+        return
     ip = lan_ip()
     zc = info = None
     async with serve(host.connection, "0.0.0.0", args.port, ping_interval=20):

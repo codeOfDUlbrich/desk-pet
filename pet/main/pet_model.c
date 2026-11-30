@@ -87,6 +87,18 @@ void pet_model_unlock(void)
     xSemaphoreGive(s_lock);
 }
 
+void pet_model_release(void)
+{
+    xSemaphoreGive(s_lock);
+}
+
+const pet_entry_t *pet_model_selected(const pet_model_t *m)
+{
+    for (int i = 0; i < m->pet_count; i++)
+        if (!strcmp(m->pets[i].id, m->selected_id)) return &m->pets[i];
+    return NULL;
+}
+
 void pet_model_sync(void)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);

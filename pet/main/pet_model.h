@@ -33,9 +33,13 @@ typedef struct {
     char project[32];
 } pet_agent_t;
 
+#define PET_HASH_LEN 17  // 16 lowercase hex + NUL; "" if unknown
+
 typedef struct {
     char id[PET_ID_LEN];
     char name[PET_NAME_LEN];
+    char asset_hash[PET_HASH_LEN];  // pack (P2 asset spec)
+    char thumb_hash[PET_HASH_LEN];  // thumbnail
 } pet_entry_t;
 
 typedef struct {
@@ -72,7 +76,9 @@ typedef struct {
 void pet_model_init(void);  // creates the lock and loads the demo data
 pet_model_t *pet_model_lock(void);
 void pet_model_unlock(void);
-void pet_model_sync(void);                 // UI task: refresh the frame snapshot if the model changed
+void pet_model_release(void);              // unlock after only reading (no new UI snapshot)
+void pet_model_sync(void);                // UI task: refresh the frame snapshot if the model changed
 const pet_model_t *pet_model_frame(void);  // UI task: this frame's snapshot
 
 const char *pet_mood_name(pet_mood_t m);
+const pet_entry_t *pet_model_selected(const pet_model_t *m);  // the entry of selected_id, NULL if not listed

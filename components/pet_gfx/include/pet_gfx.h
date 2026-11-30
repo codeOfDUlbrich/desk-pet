@@ -3,6 +3,7 @@
 // and clipped to the clip rectangle, so a page can be drawn shifted (the pager's slide transition).
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "knob_hw.h"
 
@@ -43,6 +44,12 @@ void gfx_ring(gfx_t *g, int cx, int cy, int r_out, int thick, float a0, float a1
 // Copy a w x h RGB565 (byte-swapped) image to x, y, each pixel scaled to scale x scale.
 // Pixels equal to key are skipped; pass key < 0 for an opaque copy.
 void gfx_blit(gfx_t *g, const uint16_t *src, int w, int h, int x, int y, int scale, int key);
+
+// Draw a w x h RLE565 frame (docs/PLAN.md, P2 asset spec) with its top-left at x, y: transparent runs
+// are skipped, literal runs (already in panel byte order) are copied in. Stops and returns false at
+// the first malformed run (length 0, past w*h, or data past len); true if the runs cover exactly w*h
+// and use exactly len bytes.
+bool gfx_blit_rle565(gfx_t *g, const uint8_t *d, size_t len, int w, int h, int x, int y);
 
 // 8x16 bitmap text (ASCII 32-126, others drawn as '?'), scale 1-3. y is the top of the text.
 int gfx_text_width(const char *s, int scale);

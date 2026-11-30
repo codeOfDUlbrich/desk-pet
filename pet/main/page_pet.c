@@ -1,8 +1,10 @@
-// Pet page (default): a procedurally drawn placeholder pet animating per mood, the chat line near
-// the bottom edge, and one dot per active agent on the ring. Long press shows a details card.
+// Pet page (default): the selected pet's sprite clip for the current mood (P2 pack from the host), or
+// a procedurally drawn placeholder pet until the pack is loaded, the chat line near the bottom edge,
+// and one dot per active agent on the ring. Long press shows a details card.
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "assets.h"
 #include "knob_hw.h"
 #include "page.h"
 #include "pet_model.h"
@@ -10,6 +12,8 @@
 #define PET_Y 168     // body centre
 #define PET_R 64      // body radius at rest
 #define DETAILS_S 4.0f
+#define SPRITE_X (UI_CX - APK_W / 2)
+#define SPRITE_Y 66  // the 192x192 frame ends where the chat band starts (y 258)
 
 static float s_t;        // animation clock, seconds
 static float s_details;  // seconds left on the details card
@@ -33,7 +37,7 @@ static void enter(void)
 static void update(float dt, const input_t *in)
 {
     const pet_model_t *m = pet_model_frame();
-    if (m->settings.animations_enabled) s_t += dt;
+    if (m->settings.animations_enabled) s_t = fmodf(s_t + dt, 960.0f);  // wrapped: a float clock stops advancing after days
     if (s_details > 0) s_details -= dt;
     if (in->tap) {
         if (net_connected()) {
@@ -186,6 +190,27 @@ static void draw_pet(gfx_t *g, pet_mood_t mood, float t)
     }
 }
 
+// The current mood's clip at the animation FPS setting, capped at 2 for idle and sleepy (the clip
+// table's fps is only a default); the first frame while animations are off. t only advances while
+// they are on.
+static void draw_sprite(gfx_t *g, const apk_t *pack, pet_mood_t mood, const pet_model_t *m, float t)
+{
+    int fps = m->settings.animation_fps < 1 ? 1 : m->settings.animation_fps > 30 ? 30 : m->settings.animation_fps;
+    if ((mood == MOOD_IDLE || mood == MOOD_SLEEPY) && fps > 2) fps = 2;
+    const uint8_t *d;
+    size_t len;
+    apk_frame(pack, mood, m->settings.animations_enabled ? (int)(t * fps) : 0, &d, &len);
+    gfx_blit_rle565(g, d, len, APK_W, APK_H, SPRITE_X, SPRITE_Y);
+}
+
+// Small ring at 7:30 (mirroring the connection dot) while the selected pet's pack is on its way.
+static void draw_progress(gfx_t *g, float f)
+{
+    int x = UI_CX - 117, y = UI_CY + 117;
+    gfx_ring(g, x, y, 9, 3, 0, 360, C_TRACK);
+    if (f > 0) gfx_ring(g, x, y, 9, 3, 0, 360 * f, C_ACCENT);
+}
+
 // Up to two lines of chat text, word-wrapped to the visible chord, ending above the page dots.
 // The band behind it is cleared to bg so mood effects never run through the text.
 static void draw_chat(gfx_t *g, const char *msg, uint16_t bg)
@@ -260,16 +285,21 @@ static void draw(gfx_t *g)
     const pet_model_t *m = pet_model_frame();
     uint16_t bg = MOOD_BG[m->mood < MOOD_COUNT ? m->mood : MOOD_IDLE];
     gfx_clear(g, bg);
-    // Animation FPS setting: the pet moves in steps of 1/fps (the sprite clips later play at it).
+    // Animation FPS setting: the placeholder moves in steps of 1/fps (sprite clips use their own fps).
     float fps = m->settings.animation_fps > 0 ? (float)m->settings.animation_fps : 12;
     float t = floorf(s_t * fps) / fps;
     draw_agents(g, m, t);
+    const pet_entry_t *sel = pet_model_selected(m);
+    const apk_t *pack = sel ? assets_ui_pack(sel->asset_hash) : NULL;
     if (s_details > 0) {
         draw_details(g, m);
     } else {
-        draw_pet(g, m->mood, t);
+        if (pack) draw_sprite(g, pack, m->mood, m, s_t);
+        else draw_pet(g, m->mood, t);
         if (m->settings.show_chat && m->chat_line[0]) draw_chat(g, m->chat_line, bg);
     }
+    float prog = sel && !pack ? assets_ui_pack_progress(sel->asset_hash) : -1;
+    if (prog >= 0) draw_progress(g, prog);
     net_status_t net;
     net_get_status(&net);
     gfx_circle(g, UI_CX + 117, UI_CY + 117, 5, ui_net_color(net.state));  // connection dot on the ring, 4:30

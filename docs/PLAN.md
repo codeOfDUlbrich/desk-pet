@@ -23,10 +23,10 @@ JSON text frames for state, binary frames for assets.
 | dev→host | `hello` | `proto:1, deviceId, caps{w,h,fmt:"rgb565be",shape:"round"}, token?` |
 | host→dev | `state` | `petId, mood, chatLine, activeCount, agents[{kind,state,project}]` |
 | host→dev | `care` | `level, xp, xpNext, stage, hunger, streak, tokensToday, days[14], achievements[]` |
-| host→dev | `pets` | `items[{id,name,assetHash}], selectedId` |
+| host→dev | `pets` | `items[{id,name,assetHash,thumbHash}], selectedId` |
 | host→dev | `settings` | `animationsEnabled, animationFPS, showChat, soundMuted` |
-| host→dev | `asset.begin/chunk/end` | `petId, hash, clip, frame, w, h, enc` + binary chunks |
-| dev→host | `select_pet` / `set_setting` / `pet_tap` / `request_assets` | — |
+| host→dev | binary `AP` chunks | pack / thumbnail blobs, see "P2 asset spec (v1)" below |
+| dev→host | `select_pet` / `set_setting` / `pet_tap` / `request_asset` | — |
 | dev→host | `approval` (P4) | `sessionId, requestId, decision` |
 
 `mood` ∈ `idle, working, waiting, done, celebrate, sleepy, levelup` (agentpet `PetMood`).
@@ -63,11 +63,11 @@ Goal: run all the hardware and rendering on the device with a fake server. No ag
    `_agentpet._tcp` (with a fixed-IP fallback), WebSocket client with reconnect and backoff.
    *Done differently:* credentials are never in Kconfig/sdkconfig; they are set over the USB console
    (`wifi <ssid> <pass>`, `host <ip>[:port]`, `net`; `make wifi` / `make host` / `make net`) and kept in NVS.
-   Path `/device`, backoff 1 s → 30 s. A saved fixed host is tried before mDNS (mDNS when it is unset or fails). `assetHash` and `achievements` are received but not stored yet (P2).
+   Path `/device`, backoff 1 s → 30 s. A saved fixed host is tried before mDNS (mDNS when it is unset or fails). `achievements` is received but not stored yet (`assetHash`/`thumbHash` are, since P2).
 7. **Fake server** (`tools/fake_server.py`, `websockets`): sends `state`/`care`/`pets`, cycles moods, sends
    test sprites converted from a local PNG sheet, and logs the commands it receives.
-   *Done without sprites* (binary `asset.*` frames are P2; the device ignores binary frames). Also advertises
-   over zeroconf and has `tools/fake_client.py` as a scripted check.
+   *Done with procedural sprites instead of a PNG sheet* (P2: `tools/fake_assets.py` draws a different pixel-art
+   creature per pet and mood). Also advertises over zeroconf and has `tools/fake_client.py` as a scripted check.
 8. **Done when:** the pet animates in the mood it is told; the knob moves between the three pages and touch-drag scrolls inside them; choosing a pet
    sends `select_pet`; on reconnect the device shows the current state again within ~2 s.
 
@@ -107,8 +107,13 @@ Runs may cross rows; run length ≥ 1; the run lengths of a frame sum to exactly
 ..  frame table, nframes_total × 8 bytes: { u32 offset (from blob start), u32 length }
 ..  frame data (RLE565)
 ```
-Two moods may share frames (the same `first_frame`/`frame_count`). At most 64 frames per pack; the blob is at most
-4 MiB. The mood→clip choice uses the user's `PetBindingsStore` mapping and fps from the pet's `spriteFPS(forMood:)`.
+Two moods may share frames (the same `first_frame`/`frame_count`). At most 64 frames per pack; **the blob is at most
+2 MiB** (amended after review; the host thins frames evenly until it fits). The mood→clip choice uses the user's
+`PetBindingsStore` mapping.
+
+**fps (amended after review):** the clip table's fps is a fixed default (8, or 2 for idle and sleepy). It does not
+depend on the user's slider, so moving the slider never changes the hash. Devices play clips at
+`settings.animationFPS`, capped at 2 for idle and sleepy (same rule as agentpet's `spriteFPS(forMood:)`).
 
 **Thumbnail blob:** `"APT1"`, u16 w (64), u16 h (64), then one RLE565 frame (first frame of the idle clip).
 
@@ -132,15 +137,66 @@ blob bytes. They change whenever the conversion output changes.
 - The device writes the chunks to `/storage/a/<hash>.tmp`. When `offset+len == total_len`, it checks the magic and
   the hash, then renames the file to `<hash>.apk` / `<hash>.apt`. A mismatch deletes it. If a transfer stalls for 15 s, it is dropped
   and asked for again.
-- **Device cache:** all thumbnails plus up to 4 packs. Least-recently-used packs are evicted; the selected pet's pack
-  is never evicted.
+- **Device cache:** all thumbnails plus up to **3 packs** (amended: 3 × 2 MiB + a 2 MiB `.tmp` fits the 10 MiB
+  partition with room for LittleFS overhead). Least-recently-used packs are evicted; the selected pet's pack is never
+  evicted.
+  - Before an offset-0 pack chunk, the device makes room by free bytes (`esp_littlefs_info`), not only by count.
+  - It accepts an offset-0 chunk only for a (kind, hash) it requested.
+  - Ids on the wire are at most 23 bytes (host and device).
+- **Hashes going missing:** a `pets` item without a hash means "not converted yet", not "gone". The host keeps
+  publishing the last good hashes while it reconverts. The device prunes a thumbnail only when its pet is gone from
+  the list or now lists a different non-empty hash.
+- **Failures are not sticky:** a failed hash, write or load is retried with a backoff (e.g. 5 s → 60 s), not only after
+  the next `pets` message.
 
 **Playback on the device.**
 - The selected pet's pack is loaded into PSRAM.
-- The current mood's clip plays at the clip's fps; `animationsEnabled=false` shows the first frame.
+- The current mood's clip plays at `settings.animationFPS` (capped at 2 for idle and sleepy, see the fps amendment);
+  `animationsEnabled=false` shows the first frame.
 - Drawn at 1× in the centre of the Pet page with the transparent runs skipped.
 - Until the pack is cached, the procedural blob shows, with a small progress ring.
 - The Settings pet list shows the thumbnails (placeholder circle until they arrive).
+
+*Device side done* (`pet/main/asset_fmt.c`, `asset_req.c`, `asset_store.c`, `assets.c`, `gfx_blit_rle565`),
+including the amendments above. How it works and what the spec left open:
+- Clips play at `settings.animationFPS` (capped at 2 for idle and sleepy), not at the clip's fps (amended rule).
+- **Receive into PSRAM first.** The WebSocket task only checks the header (an offset-0 chunk is taken only for a
+  requested (kind, hash)) and copies the frame into a PSRAM slot. A storage task assembles the blob in PSRAM,
+  checks magic + hash, validates it fully and hands a pack to the UI at once. Writing it to LittleFS happens
+  afterwards, in 8 KiB pieces, only while nothing is being received. LittleFS erases every 4 KB block it writes, so
+  flash manages only ~150 KB/s.
+- An offset-0 chunk drops any other running transfer. Every other chunk must continue the running one exactly
+  (same kind, hash and total), else the transfer is dropped and asked for again.
+- Thumbnails are limited to 64 KiB. The pack LRU order is kept in `/storage/a/lru`. The pack being loaded from flash
+  is pinned against eviction.
+- Backoff applies to failed hashes, validation, PSRAM and writes. The stall timer (15 s) covers a running transfer,
+  and requests that get no asset data at all.
+- The 192×192 frame is drawn at y 66–258 (centred horizontally, ending above the chat line). The progress ring is
+  a small ring at 7:30, mirroring the connection dot. Settings pet rows are 72 px high for the 64×64 thumbnails.
+- Sprites need the host's `pets` hashes, which are not persisted: until the host is reached after a reboot, the
+  procedural pet shows.
+- **Network settings this needs** (`pet/sdkconfig.defaults`):
+  - WiFi modem sleep is off (`WIFI_PS_NONE`). With it, the AP held packets until the next DTIM beacon, which
+    throttled transfers to ~0.35 KB/s.
+  - lwIP: a 32 KB TCP window (was 4 segments), SACK, and a 50 ms TCP timer (shorter delayed ACK).
+  - The WebSocket client gets a separate TX lock, so sends do not wait while the rest of a frame arrives.
+  - Code runs from PSRAM (`SPIRAM_XIP_FROM_PSRAM`), so flash writes no longer stall the UI core.
+- **P2.5 open device protocol** (decided 2026-11-30: after P2 works on the knob). The bridge becomes a device-neutral
+  interface; the knob becomes one reference implementation.
+  - **Spec** `docs/device-protocol.md` in agentpet, versioned: transport + Bonjour discovery, handshake, messages,
+    asset formats, pairing, errors.
+  - **Capability negotiation in `hello.caps`:**
+    - `sprite` / `thumb` sizes (default 192/64);
+    - `formats` (`rle565` now; later e.g. `png`, `mono1`);
+    - `features` (`state`, `care`, `pets`, `assets`, `commands`);
+    - shape (round/rect).
+    The host converts to fit what the device says it supports.
+  - **Protocol version check** plus an `error` message.
+  - **Conformance kit** in agentpet `tools/device-kit/`: fake host (for device makers), fake device (for host
+    development), JSON schemas, golden blobs.
+  - **desk-pet as the reference device:** a hardware layer (display/input/storage) split from the logic, so other
+    ESP32 boards can port it.
+  - **Upstream:** open an issue with the spec first and get the maintainer's agreement, then the PR.
 - **P3** device actions → `@MainActor` setters (`selectedPetID`, settings, `petTap`), pairing code.
   **Host authentication (required before real use; flagged by security review of d52590c):** today any LAN peer can
   advertise `_agentpet._tcp` and become the device's host over plain `ws://`. It can't read secrets from the device,

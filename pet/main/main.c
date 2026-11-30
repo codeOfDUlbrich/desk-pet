@@ -3,6 +3,7 @@
 //   Knob: change page (Settings / All pets <- Pet -> Stats); touch acts within the page.
 //   The mapping is reversible in input_map.h (NAV_MODE).
 #include <stdio.h>
+#include "assets.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -30,6 +31,7 @@ void app_main(void)
     knob_hw_init(80);
     gfx_init(&G);
     pet_model_init();
+    assets_init();
     net_init();
     console_start();
     input_init();
@@ -46,6 +48,7 @@ void app_main(void)
         last = now;
 
         pet_model_sync();
+        assets_ui_sync();
         input_poll(&in, dt);
         pager_update(dt, &in);
         pager_draw(&G);

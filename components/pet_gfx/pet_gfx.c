@@ -158,6 +158,41 @@ void gfx_blit(gfx_t *g, const uint16_t *src, int w, int h, int x, int y, int sca
     }
 }
 
+bool gfx_blit_rle565(gfx_t *g, const uint8_t *d, size_t len, int w, int h, int x, int y)
+{
+    if (w <= 0 || h <= 0) return false;
+    size_t total = (size_t)w * (size_t)h, p = 0, i = 0;
+    int x0 = x + g->ox, y0 = y + g->oy;
+    while (p < total) {
+        if (len - i < 2) return false;
+        unsigned hdr = d[i] | d[i + 1] << 8;
+        i += 2;
+        size_t n = hdr & 0x7FFF;
+        if (n == 0 || n > total - p) return false;
+        if (hdr & 0x8000) {  // transparent
+            p += n;
+            continue;
+        }
+        if ((len - i) / 2 < n) return false;
+        const uint8_t *src = d + i;
+        i += 2 * n;
+        while (n) {  // a literal run may cross rows: copy it row by row, clipped
+            int row = (int)(p / w), col = (int)(p % w);
+            size_t seg = (size_t)(w - col) < n ? (size_t)(w - col) : n;
+            int sy = y0 + row;
+            if (sy >= g->cy0 && sy < g->cy1) {
+                int a = x0 + col, b = a + (int)seg;
+                int ca = a < g->cx0 ? g->cx0 : a, cb = b > g->cx1 ? g->cx1 : b;
+                if (ca < cb) memcpy(g->px + sy * GFX_W + ca, src + 2 * (ca - a), 2 * (size_t)(cb - ca));
+            }
+            src += 2 * seg;
+            p += seg;
+            n -= seg;
+        }
+    }
+    return i == len;
+}
+
 int gfx_text_width(const char *s, int scale)
 {
     return (int)strlen(s) * GFX_FONT_W * scale;

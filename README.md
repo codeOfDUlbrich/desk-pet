@@ -5,7 +5,9 @@ a round 360×360 touchscreen on a rotary knob. Three pages: **Settings / All pet
 **Stats**. See [docs/PLAN.md](docs/PLAN.md) for the plan and the protocol.
 
 Status: P0 steps 1–7: hardware, rendering, input, pages, WiFi + mDNS + WebSocket link to the host, and a
-fake host (`tools/fake_server.py`). The pet is still a procedurally drawn placeholder; sprites come in P2.
+fake host (`tools/fake_server.py`). P2 device side: sprite packs and thumbnails from the host, cached in
+LittleFS (`/storage/a`); the procedurally drawn pet shows until the selected pet's pack is loaded.
+WiFi power save is off (the knob runs on USB power): with modem sleep, sprite transfers crawled at ~0.35 KB/s.
 
 ## Controls
 
@@ -35,6 +37,7 @@ components/pet_gfx    360x360 RGB565 framebuffer in PSRAM, shapes, rings, blit, 
 pet/                  the app: input, pager, pages, model, network (net/proto/console), LittleFS, partitions.csv
 scripts/              Docker build, flashing, backup, console, console.py (one command to the device)
 tools/fake_server.py  fake agentpet host: WebSocket on :47629/device + mDNS _agentpet._tcp
+tools/fake_assets.py  procedural pixel-art packs + APK1/APT1/RLE565 encoders and checkers for the fake host
 tools/fake_client.py  scripted device stand-in that checks the server
 tools/bdf2c.py        regenerates components/pet_gfx/font8x16.c from a BDF font
 ```
@@ -112,7 +115,8 @@ make client           # in a second terminal: scripted check of the server (or A
 
 The server sends pets / settings / care / state on `hello`, cycles moods every 8 s
 (`ARGS="--mood-secs 4"`), drifts the care numbers with an occasional level-up, answers `select_pet`,
-`set_setting` and `pet_tap`, and logs everything it receives. macOS may ask once to allow incoming
+`set_setting`, `pet_tap` and `request_asset` (binary chunks of a generated sprite pack or thumbnail;
+`ARGS="--asset-delay 50"` slows them down to watch the progress ring), and logs everything it receives. macOS may ask once to allow incoming
 connections for Python.
 
 ## Licences

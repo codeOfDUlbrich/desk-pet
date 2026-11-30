@@ -3,6 +3,8 @@
 #include <limits.h>
 #include <stdbool.h>
 #include <string.h>
+#include "asset_fmt.h"
+#include "assets.h"
 #include "cJSON.h"
 #include "pet_model.h"
 
@@ -42,6 +44,13 @@ static bool too_deep(const char *s, size_t len)
         }
     }
     return false;
+}
+
+// assetHash / thumbHash: 16 lowercase hex, else left empty.
+static void get_hash(const cJSON *o, const char *key, char dst[PET_HASH_LEN])
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, key);
+    if (cJSON_IsString(v) && asset_hash_valid(v->valuestring)) strlcpy(dst, v->valuestring, PET_HASH_LEN);
 }
 
 static void get_bool(const cJSON *o, const char *key, bool *dst)
@@ -114,9 +123,13 @@ static void apply_pets(pet_model_t *m, const cJSON *o)
             if (n == PET_MAX_PETS) break;
             pet_entry_t *p = &m->pets[n];
             memset(p, 0, sizeof(*p));
-            get_str(it, "id", p->id, sizeof(p->id));
+            const cJSON *id = cJSON_GetObjectItemCaseSensitive(it, "id");
+            if (!cJSON_IsString(id) || strlen(id->valuestring) > PET_ID_LEN - 1) continue;  // ids are <= 23 bytes
+            strlcpy(p->id, id->valuestring, sizeof(p->id));
             get_str(it, "name", p->name, sizeof(p->name));
             if (!p->name[0]) strlcpy(p->name, p->id, sizeof(p->name));
+            get_hash(it, "assetHash", p->asset_hash);
+            get_hash(it, "thumbHash", p->thumb_hash);
             if (p->id[0]) n++;
         }
         m->pet_count = n;
@@ -154,6 +167,7 @@ const char *proto_apply(const char *text, size_t len)
         type = HANDLERS[i].type;
         HANDLERS[i].apply(pet_model_lock(), o);
         pet_model_unlock();
+        if (HANDLERS[i].apply == apply_pets) assets_on_pets();  // new hashes: request what is missing
         break;
     }
     cJSON_Delete(o);

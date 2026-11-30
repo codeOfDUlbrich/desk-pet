@@ -18,3 +18,17 @@ CONFIG_SPI_MASTER_IN_IRAM=y
 CONFIG_ESP_MAIN_TASK_AFFINITY_CPU1=y
 CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+# Asset transfers (P2): a 32 KB TCP receive window instead of 4 segments (5760 B)
+CONFIG_LWIP_TCP_WND_DEFAULT=32768
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
+# ... SACK, and a 50 ms TCP timer (delayed ACKs within 50 ms instead of 250 ms): together they took the
+# transfer from the agentpet host from ~3.5 KB/s to ~80 KB/s on a weak (-73 dBm) link
+CONFIG_LWIP_TCP_SACK_OUT=y
+CONFIG_LWIP_TCP_TMR_INTERVAL=50
+# Sends (request_asset, select_pet, ...) must not wait for the receive lock, which the client holds
+# while the rest of an 8 KiB asset frame arrives
+CONFIG_ESP_WS_CLIENT_SEPARATE_TX_LOCK=y
+# Code and read-only data run from PSRAM, so flash writes (LittleFS asset cache) no longer disable the
+# cache and stall the UI core
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+CONFIG_LITTLEFS_CACHE_SIZE=4096

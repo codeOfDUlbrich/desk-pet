@@ -3,6 +3,7 @@
 // Choices apply locally at once and go to the host when connected; the host's next state wins.
 #include <stdio.h>
 #include <string.h>
+#include "assets.h"
 #include "knob_hw.h"
 #include "page.h"
 #include "pet_model.h"
@@ -11,6 +12,7 @@
 #define ROW_X 70
 #define ROW_W (GFX_W - 2 * ROW_X)
 #define ROW_H 52
+#define PET_ROW_H 72  // a 64x64 thumbnail plus margin
 #define HEAD_H 30
 #define SECTION_GAP 14
 #define FPS_H 84
@@ -29,7 +31,7 @@ static float s_flash_t;
 // Content-space layout, derived from the number of pets.
 static int settings_y(int npets)
 {
-    return HEAD_H + npets * ROW_H + SECTION_GAP;
+    return HEAD_H + npets * PET_ROW_H + SECTION_GAP;
 }
 static int toggle_y(int npets, int i)
 {
@@ -117,8 +119,8 @@ static void tap(const pet_model_t *m, int x, int y)
     if (!ui_in_circle(x, y, UI_INSET) || y < UI_CONTENT_TOP || y >= UI_CONTENT_BOTTOM) return;
     int cy = y - TOP + (int)s_scroll.pos;  // content y
     int n = m->pet_count;
-    if (cy >= HEAD_H && cy < HEAD_H + n * ROW_H) {
-        select_pet((cy - HEAD_H) / ROW_H);
+    if (cy >= HEAD_H && cy < HEAD_H + n * PET_ROW_H) {
+        select_pet((cy - HEAD_H) / PET_ROW_H);
     } else if (cy >= toggle_y(n, 0) && cy < fps_y(n)) {
         flip_toggle((cy - toggle_y(n, 0)) / ROW_H);
     } else if (cy >= fps_y(n) + 30 && cy < fps_y(n) + FPS_H) {  // the button row
@@ -136,14 +138,20 @@ static void update(float dt, const input_t *in)
     if (in->tap) tap(m, in->x, in->y);
 }
 
-// Placeholder thumbnail: a coloured circle with the pet's initial (sprites arrive in P2).
+// The host's 64x64 thumbnail once it is cached; until then a coloured circle with the pet's initial.
 static void thumb(gfx_t *g, int cx, int cy, const pet_entry_t *p)
 {
+    const uint8_t *rle;
+    size_t len;
+    if (assets_ui_thumb(p->thumb_hash, &rle, &len)) {
+        gfx_blit_rle565(g, rle, len, APT_W, APT_H, cx - APT_W / 2, cy - APT_H / 2);
+        return;
+    }
     static const uint16_t COLORS[] = {GFX_RGB(120, 216, 200), GFX_RGB(248, 160, 96), GFX_RGB(176, 144, 248),
                                       GFX_RGB(248, 120, 160), GFX_RGB(144, 216, 96), GFX_RGB(96, 176, 248)};
     unsigned h = 0;
     for (const char *s = p->id; *s; s++) h = h * 31 + (unsigned char)*s;
-    gfx_circle(g, cx, cy, 17, COLORS[h % (sizeof(COLORS) / sizeof(COLORS[0]))]);
+    gfx_circle(g, cx, cy, 24, COLORS[h % (sizeof(COLORS) / sizeof(COLORS[0]))]);
     char initial[2] = {p->name[0] ? p->name[0] : '?', 0};
     gfx_text_center(g, initial, cx, cy - GFX_FONT_H / 2, 1, C_BG);
 }
@@ -159,14 +167,14 @@ static void draw(gfx_t *g)
 
     gfx_text_center(g, "PETS", UI_CX, y0 + 6, 1, C_DIM);
     for (int i = 0; i < n; i++) {
-        int y = y0 + HEAD_H + i * ROW_H;
-        if (y > UI_CONTENT_BOTTOM || y + ROW_H < UI_CONTENT_TOP) continue;
+        int y = y0 + HEAD_H + i * PET_ROW_H;
+        if (y > UI_CONTENT_BOTTOM || y + PET_ROW_H < UI_CONTENT_TOP) continue;
         bool sel = !strcmp(m->pets[i].id, m->selected_id);
         uint16_t bg = (i == s_flash && s_flash_t > 0) ? C_ACCENT : sel ? C_CARD_HI : C_CARD;
-        gfx_round_rect(g, ROW_X, y + 3, ROW_W, ROW_H - 6, 14, bg);
-        thumb(g, ROW_X + 30, y + ROW_H / 2, &m->pets[i]);
-        gfx_text(g, m->pets[i].name, ROW_X + 58, y + ROW_H / 2 - GFX_FONT_H / 2, 1, C_TEXT);
-        if (sel) gfx_circle(g, ROW_X + ROW_W - 20, y + ROW_H / 2, 5, C_ACCENT);
+        gfx_round_rect(g, ROW_X, y + 3, ROW_W, PET_ROW_H - 6, 14, bg);
+        thumb(g, ROW_X + 38, y + PET_ROW_H / 2, &m->pets[i]);
+        gfx_text(g, m->pets[i].name, ROW_X + 76, y + PET_ROW_H / 2 - GFX_FONT_H / 2, 1, C_TEXT);
+        if (sel) gfx_circle(g, ROW_X + ROW_W - 20, y + PET_ROW_H / 2, 5, C_ACCENT);
     }
 
     gfx_text_center(g, "SETTINGS", UI_CX, y0 + settings_y(n) + 6, 1, C_DIM);
