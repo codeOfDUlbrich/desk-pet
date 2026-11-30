@@ -77,7 +77,70 @@ To check on the hardware: is there a knob press switch, can the backlight dim (P
 
 - **P1** agentpet fork: protocol DTOs + tests in `AgentPetCore`; `DeviceBridgeController` in `App`, which
   subscribes to `performWindowSync` output, `PetCareController.$states` and `ImagePetStore.$packs`. Off by default.
-- **P2** sprite export on the Mac + cache on the device + thumbnails.
+- **P1 done** (agentpet `feat/device-bridge` f1dd01b + 83846e4). Pet ids on the wire are device ids `"p"+16 hex`
+  (FNV-1a 64 of the real id).
+- **P2** sprite export on the Mac + cache on the device + thumbnails. Spec below (single source for both sides).
+
+## P2 asset spec (v1)
+
+**Sizes.** Pet frames are a fixed **192×192** canvas; thumbnails **64×64**. The host scales each source frame to fit
+the box with the aspect ratio kept (nearest-neighbour when enlarging — pet art is pixel art — area/high-quality when
+shrinking), centres it horizontally and aligns it to the bottom of the canvas. Pixels with alpha < 128 are
+transparent; the rest are opaque, with their colour un-premultiplied.
+
+**Pixel encoding: RLE565.** Each frame is `w*h` pixels, row-major, encoded as a sequence of runs. Each run starts with a
+`u16` little-endian header:
+- bit 15 = 1 → transparent run of `(hdr & 0x7FFF)` pixels, no data;
+- bit 15 = 0 → literal run of `hdr` pixels, followed by `hdr` × `u16` pixels **already in panel byte order** (RGB565
+  big-endian, i.e. what `knob_rgb()` returns).
+
+Runs may cross rows; run length ≥ 1; the run lengths of a frame sum to exactly `w*h`.
+
+**Pack blob** (one per pet, all moods), all integers little-endian:
+```
+0   char[4]  "APK1"
+4   u16      w (192)          6  u16  h (192)
+8   u8       nclips (7)       9  u8   reserved 0
+10  u16      nframes_total
+12  clip table, nclips × 4 bytes: { u8 fps (1–30), u8 first_frame, u8 frame_count, u8 reserved }
+    clip k = mood k in this order: idle, working, waiting, done, celebrate, sleepy, levelup
+..  frame table, nframes_total × 8 bytes: { u32 offset (from blob start), u32 length }
+..  frame data (RLE565)
+```
+Two moods may share frames (the same `first_frame`/`frame_count`). At most 64 frames per pack; the blob is at most
+4 MiB. The mood→clip choice uses the user's `PetBindingsStore` mapping and fps from the pet's `spriteFPS(forMood:)`.
+
+**Thumbnail blob:** `"APT1"`, u16 w (64), u16 h (64), then one RLE565 frame (first frame of the idle clip).
+
+**Hashes.** `pets.items[]` get two more fields: `assetHash` and `thumbHash` = 16 lowercase hex of FNV-1a 64 over the
+blob bytes. They change whenever the conversion output changes.
+
+**Transfer.**
+- The device asks: `{"type":"request_asset","kind":"pack"|"thumb","id":"<device id>","hash":"<hash>"}`.
+  - It sends this for the selected pet's pack when it isn't cached, and for missing thumbnails, at most 4 thumbnail
+    requests in flight.
+  - The host ignores requests for unknown ids or a stale hash; the device asks again after the next `pets` message.
+  - Requests are reads, so they are allowed before pairing; they still go through the per-device rate limit.
+- The host answers with binary WebSocket frames, each ≤ 8 KiB including a header:
+  ```
+  0  char[2] "AP"   2 u8 version (1)   3 u8 kind (1 = pack, 2 = thumb)
+  4  u32 total_len   8 u32 offset   12 char[16] hash (ascii hex)   28 u8 id_len   29 id bytes
+  .. payload (this chunk of the blob)
+  ```
+  Chunks are sent in order (offset ascending). They go through the bridge's backpressure: one asset transfer per
+  device at a time, queued behind JSON state messages so the pet's state is never delayed by more than one chunk.
+- The device writes the chunks to `/storage/a/<hash>.tmp`. When `offset+len == total_len`, it checks the magic and
+  the hash, then renames the file to `<hash>.apk` / `<hash>.apt`. A mismatch deletes it. If a transfer stalls for 15 s, it is dropped
+  and asked for again.
+- **Device cache:** all thumbnails plus up to 4 packs. Least-recently-used packs are evicted; the selected pet's pack
+  is never evicted.
+
+**Playback on the device.**
+- The selected pet's pack is loaded into PSRAM.
+- The current mood's clip plays at the clip's fps; `animationsEnabled=false` shows the first frame.
+- Drawn at 1× in the centre of the Pet page with the transparent runs skipped.
+- Until the pack is cached, the procedural blob shows, with a small progress ring.
+- The Settings pet list shows the thumbnails (placeholder circle until they arrive).
 - **P3** device actions → `@MainActor` setters (`selectedPetID`, settings, `petTap`), pairing code.
   **Host authentication (required before real use; flagged by security review of d52590c):** today any LAN peer can
   advertise `_agentpet._tcp` and become the device's host over plain `ws://`. It can't read secrets from the device,
