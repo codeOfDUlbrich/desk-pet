@@ -197,6 +197,22 @@ including the amendments above. How it works and what the spec left open:
   - **desk-pet as the reference device:** a hardware layer (display/input/storage) split from the logic, so other
     ESP32 boards can port it.
   - **Upstream:** open an issue with the spec first and get the maintainer's agreement, then the PR.
+  - **The spec now lives in agentpet:** `docs/specs/2026-11-30-device-protocol.md`. It supersedes the protocol
+    notes in this file.
+  - **Code backlog from the spec review and PR #93/#96 (2026-11-30):**
+    - **host:**
+      - device chat line from the line-pool allowlist only (drop the filter backstop);
+      - listener restart only after `cancelled`;
+      - remote host labels (#93) private unless shared;
+      - `welcome`/`error`, caps negotiation, `get_care`, `get_pets`, `request_asset` with `hash:""`, `reaction`,
+        `level`/`stage`/`credit` in `pets`;
+      - `animationSpeed`, also sent as `animationFPS`;
+    - **device:**
+      - "Speed" label;
+      - Clear cache + factory reset;
+      - browsing other pets' stats and sprites;
+      - local petting reaction for viewers;
+      - NVS encryption for the pairing key (P3).
 - **P3** device actions → `@MainActor` setters (`selectedPetID`, settings, `petTap`), pairing code.
   **Host authentication (required before real use; flagged by security review of d52590c):** today any LAN peer can
   advertise `_agentpet._tcp` and become the device's host over plain `ws://`. It can't read secrets from the device,
