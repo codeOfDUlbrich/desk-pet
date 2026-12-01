@@ -197,8 +197,15 @@ including the amendments above. How it works and what the spec left open:
   - **desk-pet as the reference device:** a hardware layer (display/input/storage) split from the logic, so other
     ESP32 boards can port it.
   - **Upstream:** open an issue with the spec first and get the maintainer's agreement, then the PR.
-  - **The spec now lives in agentpet:** `docs/specs/2026-11-30-device-protocol.md`. It supersedes the protocol
-    notes in this file.
+  - **The spec now lives in its own repo:** https://github.com/codeOfDUlbrich/agentpet-device-protocol (`SPEC.md`).
+    It supersedes the protocol notes in this file.
+  - **Maintainer decisions (ntd4996/agentpet#111, 2026-12-01):**
+    - no unauthenticated data path (no viewer mode in v1);
+    - pairing in a Settings sheet, no focus stealing;
+    - PRs 1–2 debug-only;
+    - wait for #93 (shared listener helper, "Connections" section).
+    
+    For the knob, this makes pairing + TLS-PSK the critical path.
   - **Code backlog from the spec review and PR #93/#96 (2026-11-30):**
     - **host:**
       - device chat line from the line-pool allowlist only (drop the filter backstop);
