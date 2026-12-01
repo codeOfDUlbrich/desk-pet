@@ -43,7 +43,7 @@ tools/bdf2c.py        regenerates components/pet_gfx/font8x16.c from a BDF font
 ```
 
 `components/knob_hw`, `Makefile` and `scripts/` are copied from
-[desk-arcade](https://github.com/codeOfDUlbrich/desk-arcade) at commit `859f182` (not a submodule).
+desk-arcade, a private sibling project, at commit `859f182` (not a submodule).
 Changes since: knob_hw reads touch coordinates over I2C (shared bus with the DRV2605) and
 disables the CST816's auto-sleep; `esp_lcd_sh8601` is pinned to 3.0.0; the Makefile only knows
 `APP=pet`.
